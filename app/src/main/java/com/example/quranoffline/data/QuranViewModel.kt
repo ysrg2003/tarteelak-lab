@@ -1165,11 +1165,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 state.value = state.value.copy(
                     listening = false,
                     hidden = hiddenAfterStop(state.value.hidden, revealText = true, wasListening = true, hiddenBeforeListening = hiddenBeforeListening),
-                    tasmeeHidText = false,
                     currentSpokenWord = null,
                     openingBasmalaActive = false,
                     notice = "انتهت الجلسة الأوفلاين.",
                 )
+                tasmeeHidText = false
             }
         }
     }
