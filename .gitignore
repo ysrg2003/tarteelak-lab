@@ -1,5 +1,6 @@
 **/build/
 local.properties
+.agents/skills/quranlab-sdk/quranlab-sdk.checked
 *.iml
 .idea/
 .DS_Store

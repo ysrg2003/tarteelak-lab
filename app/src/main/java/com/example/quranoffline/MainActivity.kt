@@ -127,6 +127,7 @@ import com.example.quranoffline.data.WordStatus
 import com.example.quranoffline.data.displayPause
 import com.example.quranoffline.data.QuranTextPresentation
 import com.example.quranoffline.data.WordReferenceLine
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -180,6 +181,9 @@ class MainActivity : ComponentActivity() {
             LaunchTiming.mark("no setup screen this launch")
         }
         window.decorView.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("quranlab_sample", false) == true) {
+            runDebugQuranLabSample()
+        }
         setContent {
             val appearanceSpec = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(AppearanceStore.load(applicationContext)) }
             val appearance = androidx.compose.runtime.remember(appearanceSpec.value) { appearanceSpec.value.resolve() }
@@ -204,6 +208,36 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+            }
+        }
+    }
+    private fun runDebugQuranLabSample() {
+        val ctx = applicationContext
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val model = TajweedFormerManager.ensureModel(ctx).getOrThrow()
+                val clip = model.sampleClips.firstOrNull()
+                if (clip != null) {
+                    val session = model.listen(
+                        clip,
+                        ai.quranlab.tajweedformer.TajweedSessionOptions(
+                            heads = TajweedFormerManager.ENGINE_HEADS,
+                            backend = ai.quranlab.tajweedformer.TajweedSessionOptions.Backend.CPU,
+                            pace = ai.quranlab.tajweedformer.TajweedSessionOptions.Pace.FAST,
+                        ),
+                    )
+                    var finalText = ""
+                    session.chunks.collect { chunk ->
+                        if (chunk.decoded.isFinal) finalText = chunk.decoded.text
+                    }
+                    session.finish()
+                    android.util.Log.i("QuranLab", "sample=${clip.name} decoded=$finalText")
+                } else {
+                    android.util.Log.i("QuranLab", "No sampleClips available in model.")
+                }
+                android.util.Log.i("QuranLab", "diagnose=${TajweedFormerManager.diagnoseJson(ctx)}")
+            } catch (t: Throwable) {
+                android.util.Log.e("QuranLab", "sample failed: ${t.message}", t)
             }
         }
     }

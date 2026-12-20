@@ -1,8 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val quranLabKey: String = providers.environmentVariable("QURANLAB_KEY").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("QURANLAB_KEY", "")
 
 android {
     namespace = "com.example.quranoffline"
@@ -57,8 +66,8 @@ android {
             // Speech-comparison forms only. The online build uses the same host as everything else.
             buildConfigField("String", "FORMS_BASE_URL", "\"" + (System.getenv("RECLONE_CONTENT_URL") ?: "") + "\"")
             buildConfigField("String", "FORMS_KEY", "\"" + (System.getenv("RECLONE_CONTENT_KEY") ?: "") + "\"")
-            // Quran Lab TajweedFormer V4 SDK key (from sdk.quranlab.ai). Supplied at build time; never committed.
-            buildConfigField("String", "QURANLAB_KEY", "\"" + (System.getenv("QURANLAB_KEY") ?: "") + "\"")
+            // Quran Lab TajweedFormer V4 SDK key (from sdk.quranlab.ai). Read from QURANLAB_KEY env or git-ignored local.properties.
+            buildConfigField("String", "QURANLAB_KEY", "\"$quranLabKey\"")
         }
         create("offline") {
             dimension = "distribution"
@@ -71,7 +80,7 @@ android {
             // speech-comparison forms when a connection happens to be there; with no connection it uses what it has.
             buildConfigField("String", "FORMS_BASE_URL", "\"" + (System.getenv("RECLONE_CONTENT_URL") ?: "https://quran-content.pages.dev") + "\"")
             buildConfigField("String", "FORMS_KEY", "\"" + (System.getenv("RECLONE_CONTENT_KEY") ?: "") + "\"")
-            buildConfigField("String", "QURANLAB_KEY", "\"" + (System.getenv("QURANLAB_KEY") ?: "") + "\"")
+            buildConfigField("String", "QURANLAB_KEY", "\"$quranLabKey\"")
         }
     }
 
