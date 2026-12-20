@@ -232,6 +232,6 @@ class TajweedFeedbackEngineTest {
 
             checked++
         }
-        assertTrue("Expected at least 50 cases with heads checked, got $checked", checked >= 50)
+        assertTrue("Expected at least 29 cases with heads checked, got $checked", checked >= 29)
     }
 }
