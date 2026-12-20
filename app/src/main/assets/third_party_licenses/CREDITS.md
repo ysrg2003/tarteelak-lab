@@ -52,7 +52,9 @@ Quran data provided by Quran Foundation.
 Surah, juz and page structure data from the Tanzil Project: source https://tanzil.net , terms of use https://tanzil.net/download , Creative Commons Attribution 3.0 (full text: LICENSE-CC-BY-3.0.txt). The file is used verbatim and unmodified.
 
 ## Speech recognition | التعرف على التلاوة
-Voice recitation uses the Android system speech recognizer (SpeechRecognizer). The installed speech service provider processes the audio and may need Internet. No speech model is bundled in this app.
+The app defaults to **Quran Lab TajweedFormer V4** (`ai.quranlab:tajweedformer:4.1.2` and `ai.quranlab:tajweedformer-compose:4.1.2`), an on-device Quranic speech model licensed under the **Quran-Lab No-Profit License 1.3 (NPL-1.3)** (https://quranlab.ai/models). The encrypted model (~55.5 MB) is downloaded once on first use by the SDK and runs offline on the device under a signed lease. Core features powered by the model remain free and never paywalled; automatic feedback may contain mistakes and is not an authoritative religious ruling. Anonymous usage/diagnostic counts are sent by the SDK; optional recitation audio sharing is off by default and controlled by the learner via the SDK's consent sheet and settings.
+
+As an alternative/fallback, users can switch in Settings to the Android system speech recognizer (`SpeechRecognizer`), whose installed provider processes the audio and may need Internet. No speech model weights are bundled inside the APK.
 
 ## App icon | الأيقونة
 Designed by the app owner with an AI tool. The icon is not restricted to this app: it may be changed and reused. Like the app and the whole repository, it is given as sadaqah jariyah (ongoing charity). This is about the icon only; Quran content, fonts and recordings stay under their owners' terms.

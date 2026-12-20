@@ -28,6 +28,8 @@ jobs:
           RECLONE_KS_PASS: ${{ secrets.RECLONE_KS_PASS }}
           RECLONE_CONTENT_URL: https://quran-content.pages.dev
           RECLONE_CONTENT_KEY: ${{ secrets.RECLONE_CONTENT_KEY }}
+          # Optional Quran Lab TajweedFormer V4 key (sdk.quranlab.ai) for package com.tarteelak.
+          QURANLAB_KEY: ${{ secrets.QURANLAB_KEY }}
           # Published identity: package com.tarteelak, no re-clone suffix, the Tarteelak label.
           # Without RECLONE_APP_ID the build falls back to com.example.quranoffline, which is a different app.
           RECLONE_APP_ID: com.tarteelak

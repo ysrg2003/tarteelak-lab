@@ -31,6 +31,8 @@ jobs:
           # base URL and skips the fetch entirely.
           RECLONE_CONTENT_URL: https://quran-content.pages.dev
           RECLONE_CONTENT_KEY: ${{ secrets.RECLONE_CONTENT_KEY }}
+          # Optional Quran Lab TajweedFormer V4 key (sdk.quranlab.ai). Empty falls back to SpeechRecognizer notice.
+          QURANLAB_KEY: ${{ secrets.QURANLAB_KEY }}
         run: |
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export RECLONE_KS="$RUNNER_TEMP/release.jks"

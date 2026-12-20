@@ -89,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -111,6 +112,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.quranoffline.BuildConfig
 import com.example.quranoffline.data.AssetMode
+import com.example.quranoffline.data.RecitationEngine
+import com.example.quranoffline.data.TajweedFormerManager
 import com.example.quranoffline.data.QuranAyah
 import com.example.quranoffline.data.QuranWord
 import com.example.quranoffline.data.selectionKey
@@ -298,7 +301,11 @@ private fun QuranOfflineApp(
                             ) {
                                 Icon(Icons.Default.PlayArrow, null, tint = Color.White)
                                 Spacer(Modifier.width(5.dp))
-                                Text("SpeechRecognizer", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                Text(
+                                    if (state.engine == RecitationEngine.QURAN_LAB) "أوفلاين · V4" else "SpeechRecognizer",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                )
                             }
                         }
                     },
@@ -435,6 +442,10 @@ private fun QuranOfflineApp(
             onModeChange = viewModel::setMode, onDownload = viewModel::downloadCurrentSurah, onDeleteDownload = viewModel::deleteCurrentSurah,
             onUpdateCorrectionSettings = viewModel::updateCorrectionSettings, onResetCorrectionSettings = viewModel::resetCorrectionSettings,
             onShowLegalNotices = { showLegalNotices = true },
+            onEngineChange = viewModel::setEngine,
+            onPrefetchTajweed = viewModel::prefetchTajweedModel,
+            onRemoveTajweed = viewModel::removeTajweedModels,
+            onDiagnoseTajweed = viewModel::diagnoseTajweed,
             startSection = settingsStartSection, onStartSectionUsed = { settingsStartSection = null },
         )
         if (showWordPackPrompt) AlertDialog(
@@ -460,6 +471,16 @@ private fun QuranOfflineApp(
             onOpenAyah = { surah, ayah -> viewModel.pageOfAyah(surah, ayah)?.let { viewModel.jumpToPage(it) }; viewModel.beginAyahSelection(surah, ayah); showSearch = false; tab = 4 },
         )
         if (showGoTo) GoToDialog(state = state, viewModel = viewModel, onDismiss = { showGoTo = false }, onGo = { page -> viewModel.jumpToPage(page); showGoTo = false; tab = 4 })
+        // Quran Lab's optional recitation-sharing consent sheet host (only active when QURANLAB_KEY is configured).
+        val qlClient = remember(context, state.engine) {
+            if (state.engine == RecitationEngine.QURAN_LAB) TajweedFormerManager.clientOrNull(context) else null
+        }
+        if (qlClient != null) {
+            ai.quranlab.tajweedformer.compose.SharingSheetHost(
+                client = qlClient,
+                style = ai.quranlab.tajweedformer.compose.SharingStyle(accent = LocalAppearance.current.primary),
+            )
+        }
         }
     }
 }
@@ -854,13 +875,136 @@ private fun ResumePosition.label(): String = when (this) {
 }
 
 @Composable
-private fun EngineCard() {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("محرك التسميع", fontWeight = FontWeight.Bold)
-            Text("في Online وOffline يستخدم التطبيق Android SpeechRecognizer؛ لذلك يحتاج التسميع الصوتي إلى اتصال بالإنترنت ولا يُحفظ صوتك داخل التطبيق.", color = Color(0xFF36584B))
-            Text("Online يضمّن قواعد البيانات والـpreview ويجلب صوت الحصري عند الحاجة. Offline يضمّن قواعد البيانات وأصوات الحصري كلها داخل التطبيق.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF66736C))
+private fun EngineCard(
+    selectedEngine: RecitationEngine,
+    onEngineChange: (RecitationEngine) -> Unit,
+    onPrefetchTajweed: () -> Unit,
+    onRemoveTajweed: () -> Unit,
+    onDiagnoseTajweed: ((String) -> Unit) -> Unit,
+) {
+    val context = LocalContext.current
+    val modelState by TajweedFormerManager.state.collectAsState()
+    var diagnoseText by remember { mutableStateOf<String?>(null) }
+    val qlClient = remember(context, selectedEngine, modelState) {
+        if (selectedEngine == RecitationEngine.QURAN_LAB) TajweedFormerManager.clientOrNull(context) else null
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("محرك التسميع", fontWeight = FontWeight.Bold, color = Color(0xFF123F35))
+                Text(
+                    "الافتراضي هو نموذج Quran Lab (TajweedFormer V4) الذي يعمل محليًا على الجهاز بدون إنترنت بعد تنزيله مرة واحدة (نحو 55.5 ميجابايت). يمكنك التبديل إلى Android SpeechRecognizer كخيار احتياطي عبر الإنترنت.",
+                    color = Color(0xFF36584B),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = selectedEngine == RecitationEngine.QURAN_LAB,
+                        onClick = { onEngineChange(RecitationEngine.QURAN_LAB) },
+                        label = { Text("Quran Lab (أوفلاين)") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = selectedEngine == RecitationEngine.ONLINE,
+                        onClick = { onEngineChange(RecitationEngine.ONLINE) },
+                        label = { Text("SpeechRecognizer (نت)") },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (selectedEngine == RecitationEngine.QURAN_LAB) {
+                    val statusText = when (val st = modelState) {
+                        TajweedFormerManager.ModelState.Idle -> "لم يُحمَّل النموذج في هذه الجلسة بعد. اضغط «تنزيل النموذج» أو ابدأ التسميع مباشرة."
+                        TajweedFormerManager.ModelState.NoKey -> "هذا البناء لا يحتوي مفتاح QURANLAB_KEY (من sdk.quranlab.ai). بدّل إلى SpeechRecognizer حتى يُضاف المفتاح إلى البناء."
+                        is TajweedFormerManager.ModelState.Downloading -> if (st.totalBytes > 0L) {
+                            "جارٍ تنزيل النموذج: ${st.doneBytes shr 20} من ${st.totalBytes shr 20} ميجابايت…"
+                        } else {
+                            "جارٍ بدء تنزيل نموذج TajweedFormer V4…"
+                        }
+                        TajweedFormerManager.ModelState.Opening -> "جارٍ التحقق من النموذج وفتحه محليًا…"
+                        is TajweedFormerManager.ModelState.Ready -> "جاهز للعمل بدون إنترنت • الإصدار ${st.version} (${st.backendName})"
+                        is TajweedFormerManager.ModelState.NeedsConnection -> TajweedFormerManager.describeErrorArabic("needs_connection", st.needs, null, null)
+                        is TajweedFormerManager.ModelState.Error -> st.message
+                    }
+                    Surface(
+                        color = if (modelState is TajweedFormerManager.ModelState.Ready) Color(0xFFE7F3EE) else Color(0xFFF6F2E8),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(statusText, color = Color(0xFF183D33), style = MaterialTheme.typography.bodySmall)
+                            if (modelState is TajweedFormerManager.ModelState.Downloading) {
+                                val d = modelState as TajweedFormerManager.ModelState.Downloading
+                                if (d.totalBytes > 0L) {
+                                    LinearProgressIndicator(
+                                        progress = { (d.doneBytes.toFloat() / d.totalBytes.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = LocalAppearance.current.primary,
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = LocalAppearance.current.primary)
+                                }
+                            } else if (modelState is TajweedFormerManager.ModelState.Opening) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = LocalAppearance.current.primary)
+                            }
+                        }
+                    }
+                    val busy = modelState is TajweedFormerManager.ModelState.Downloading || modelState is TajweedFormerManager.ModelState.Opening
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onPrefetchTajweed,
+                            enabled = TajweedFormerManager.hasKey && !busy,
+                            modifier = Modifier.weight(1f),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LocalAppearance.current.primary),
+                        ) { Text("تنزيل / تحديث") }
+                        OutlinedButton(
+                            onClick = onRemoveTajweed,
+                            enabled = TajweedFormerManager.hasKey && !busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("حذف النموذج") }
+                    }
+                    OutlinedButton(
+                        onClick = { onDiagnoseTajweed { diagnoseText = it } },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("تشخيص حالة النموذج (Diagnose)") }
+                    Text(
+                        "ترخيص النموذج: Quran-Lab No-Profit License 1.3 (وقف مجاني غير ربحي). التنبيهات الآلية مساعدة وقد تخطئ، ولا تُعدّ حكمًا شرعيًا أو تجويديًا معتمدًا.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF66736C),
+                    )
+                } else {
+                    Text(
+                        "يستخدم Android SpeechRecognizer الخاص بالنظام؛ يحتاج اتصالًا بالإنترنت أثناء التسميع ولا يُحفظ صوتك داخل التطبيق.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF66736C),
+                    )
+                }
+            }
         }
+        if (qlClient != null) {
+            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("مشاركة التلاوات (اختياري — Quran Lab)", fontWeight = FontWeight.Bold, color = Color(0xFF123F35))
+                    ai.quranlab.tajweedformer.compose.SharingSettings(
+                        client = qlClient,
+                        style = ai.quranlab.tajweedformer.compose.SharingStyle(accent = LocalAppearance.current.primary),
+                    )
+                }
+            }
+        }
+    }
+    if (diagnoseText != null) {
+        AlertDialog(
+            onDismissRequest = { diagnoseText = null },
+            title = { Text("تقرير تشخيص Quran Lab") },
+            text = {
+                Text(
+                    diagnoseText.orEmpty(),
+                    modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = { TextButton(onClick = { diagnoseText = null }) { Text("إغلاق") } },
+        )
     }
 }
 
@@ -2002,6 +2146,10 @@ private fun SettingsScreen(
     onUpdateCorrectionSettings: ((CorrectionSettings) -> CorrectionSettings) -> Unit,
     onResetCorrectionSettings: () -> Unit,
     onShowLegalNotices: () -> Unit,
+    onEngineChange: (RecitationEngine) -> Unit = {},
+    onPrefetchTajweed: () -> Unit = {},
+    onRemoveTajweed: () -> Unit = {},
+    onDiagnoseTajweed: ((String) -> Unit) -> Unit = {},
     modifier: Modifier = Modifier,
     wordSectionRequest: Boolean = false,
 ) {
@@ -2031,7 +2179,15 @@ private fun SettingsScreen(
             }
             2 -> item { QuranComLayoutSettingsCard() }
             3 -> {
-                item { EngineCard() }
+                item {
+                    EngineCard(
+                        selectedEngine = state.engine,
+                        onEngineChange = onEngineChange,
+                        onPrefetchTajweed = onPrefetchTajweed,
+                        onRemoveTajweed = onRemoveTajweed,
+                        onDiagnoseTajweed = onDiagnoseTajweed,
+                    )
+                }
             }
             4 -> {
                 item { AudioDownloadSettingsCard(state.metadata?.suras.orEmpty()) }
@@ -2171,6 +2327,10 @@ private fun SettingsLayer(
     onUpdateCorrectionSettings: ((CorrectionSettings) -> CorrectionSettings) -> Unit,
     onResetCorrectionSettings: () -> Unit,
     onShowLegalNotices: () -> Unit,
+    onEngineChange: (RecitationEngine) -> Unit = {},
+    onPrefetchTajweed: () -> Unit = {},
+    onRemoveTajweed: () -> Unit = {},
+    onDiagnoseTajweed: ((String) -> Unit) -> Unit = {},
     startSection: Int? = null,
     onStartSectionUsed: () -> Unit = {},
 ) {
@@ -2199,7 +2359,15 @@ private fun SettingsLayer(
                 }
             }
         } else {
-            SettingsScreen(state, sec, onModeChange, onDownload, onDeleteDownload, onUpdateCorrectionSettings, onResetCorrectionSettings, onShowLegalNotices, wordSectionRequest = WordPackPrompt.openWordSection)
+            SettingsScreen(
+                state, sec, onModeChange, onDownload, onDeleteDownload,
+                onUpdateCorrectionSettings, onResetCorrectionSettings, onShowLegalNotices,
+                onEngineChange = onEngineChange,
+                onPrefetchTajweed = onPrefetchTajweed,
+                onRemoveTajweed = onRemoveTajweed,
+                onDiagnoseTajweed = onDiagnoseTajweed,
+                wordSectionRequest = WordPackPrompt.openWordSection,
+            )
         }
     }
 }

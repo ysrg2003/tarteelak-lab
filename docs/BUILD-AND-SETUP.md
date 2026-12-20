@@ -41,6 +41,15 @@ All of these are optional. Unset means the default in the last column.
 | `RECLONE_KS_PASS` | both | keystore password and key password (the build uses the same value for both; alias is `reclone`) | debug signing |
 | `RECLONE_CONTENT_URL` | `online` | base URL of a content host, compiled into `BuildConfig.CONTENT_BASE_URL` | empty, treated as not configured |
 | `RECLONE_CONTENT_KEY` | `online` | access key the content host checks, compiled into `BuildConfig.CONTENT_KEY` | empty |
+| `QURANLAB_KEY` | both | Android key from [sdk.quranlab.ai](https://sdk.quranlab.ai) for TajweedFormer V4 offline recitation, compiled into `BuildConfig.QURANLAB_KEY` | empty (shows notice and lets user switch to `SpeechRecognizer`) |
+
+### QURANLAB_KEY (TajweedFormer V4 offline engine)
+
+- Get a free Android key from [sdk.quranlab.ai](https://sdk.quranlab.ai) for your app's `applicationId` (`com.tarteelak` for the published app, or `com.example.quranoffline.apiaudioreclone` for default CI builds).
+- Register the SHA-256 fingerprints of your signing certificate(s) under "Signing certificates (SHA-256)" on the key's page (required for strict apps registered from 23 Nov 2026 onward; use a development key for `x86_64` emulators).
+- The model (~55.5 MB encrypted, 68.4 MB on disk) is **not bundled in the APK**. The SDK downloads and verifies it once on first use, then runs offline on the device under a signed lease.
+- Release builds filter ABIs to `arm64-v8a` and `armeabi-v7a` (keeping `x86_64` for debug emulators only).
+- Never commit `QURANLAB_KEY`. Supply it via environment variable or the GitHub Actions secret `QURANLAB_KEY`.
 
 ### RECLONE_CONTENT_KEY in plain words
 

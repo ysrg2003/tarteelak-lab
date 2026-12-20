@@ -37,6 +37,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // TajweedFormer's x86_64 library is for emulators with a development key only; ship phone ABIs in release.
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
     }
 
@@ -53,6 +57,8 @@ android {
             // Speech-comparison forms only. The online build uses the same host as everything else.
             buildConfigField("String", "FORMS_BASE_URL", "\"" + (System.getenv("RECLONE_CONTENT_URL") ?: "") + "\"")
             buildConfigField("String", "FORMS_KEY", "\"" + (System.getenv("RECLONE_CONTENT_KEY") ?: "") + "\"")
+            // Quran Lab TajweedFormer V4 SDK key (from sdk.quranlab.ai). Supplied at build time; never committed.
+            buildConfigField("String", "QURANLAB_KEY", "\"" + (System.getenv("QURANLAB_KEY") ?: "") + "\"")
         }
         create("offline") {
             dimension = "distribution"
@@ -65,6 +71,7 @@ android {
             // speech-comparison forms when a connection happens to be there; with no connection it uses what it has.
             buildConfigField("String", "FORMS_BASE_URL", "\"" + (System.getenv("RECLONE_CONTENT_URL") ?: "https://quran-content.pages.dev") + "\"")
             buildConfigField("String", "FORMS_KEY", "\"" + (System.getenv("RECLONE_CONTENT_KEY") ?: "") + "\"")
+            buildConfigField("String", "QURANLAB_KEY", "\"" + (System.getenv("QURANLAB_KEY") ?: "") + "\"")
         }
     }
 
@@ -112,6 +119,10 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // Quran Lab TajweedFormer V4 offline on-device recitation engine (NPL-1.3).
+    // Model weights (~55.5 MB encrypted) are downloaded on first use by the SDK and verified by Quran Lab Core.
+    implementation("ai.quranlab:tajweedformer:4.1.2")
+    implementation("ai.quranlab:tajweedformer-compose:4.1.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20231013")
 }

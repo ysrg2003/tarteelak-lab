@@ -17,6 +17,7 @@
 - **Important Environment Variables** (all optional for local debug builds):
   - `RECLONE_KS`, `RECLONE_KS_PASS` — release keystore (alias `reclone`); unset falls back to debug signing.
   - `RECLONE_CONTENT_URL`, `RECLONE_CONTENT_KEY` — compiled into `BuildConfig.CONTENT_BASE_URL`, `CONTENT_KEY`, `FORMS_BASE_URL`, `FORMS_KEY` (header: `x-tarteelak-key`). Never commit secrets.
+  - `QURANLAB_KEY` — compiled into `BuildConfig.QURANLAB_KEY` for **TajweedFormer V4** (`ai.quranlab:tajweedformer:4.1.2`), the default offline recitation engine (fallback: Android `SpeechRecognizer`).
   - `RECLONE_APP_ID`, `RECLONE_ID_SUFFIX`, `RECLONE_APP_LABEL`, `RECLONE_APP_LABEL_HEX`.
 - **Branch Divergence Alert**:
   - `origin/main` (`f31dfa2`) has docs for `approved-021` and `approved-022`, **but does NOT contain their 5 code commits**.

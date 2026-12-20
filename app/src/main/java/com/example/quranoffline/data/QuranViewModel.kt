@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 private const val SETUP_ANIMATION_MS = 1_600L
 
 enum class AssetMode { STREAM, DOWNLOAD }
-enum class RecitationEngine { ONLINE }
+enum class RecitationEngine { QURAN_LAB, ONLINE }
 enum class RecitationInputMode { VOICE, TYPING }
 enum class ReaderScope { AYAH, SURAH, JUZ, HIZB, PAGES, QURAN }
 
@@ -89,7 +89,7 @@ data class QuranUiState(
     val mode: AssetMode = AssetMode.STREAM,
     val downloadInProgress: Boolean = false,
     val downloadedAyahs: Int = 0,
-    val engine: RecitationEngine = RecitationEngine.ONLINE,
+    val engine: RecitationEngine = RecitationEngine.QURAN_LAB,
     val inputMode: RecitationInputMode = RecitationInputMode.VOICE,
     val typedInput: String = "",
 )
@@ -133,6 +133,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val referenceAudioPlayer = ReferenceAudioPlayer(application)
     private var pronunciationReference = PronunciationReference.empty()
     private var onlineSession: SpeechEngine? = null
+    private var tajweedSession: TajweedFormerSession? = null
+    private var tajweedTracker: TajweedPhonemeTracker? = null
+    private var tajweedBasmalaTracker: TajweedPhonemeTracker? = null
+    private var tajweedStartAyah: Pair<Int, Int>? = null
     private var writingModeActive = false
     private var progressTracker: RecitationProgressTracker? = null
     private var openingBasmalaTracker: OpeningBasmalaProgressTracker? = null
@@ -165,7 +169,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             checkpoint = memorizationProgressStore.read(),
             correctionSettings = correctionSettingsStore.current(),
             mode = if (BuildConfig.OFFLINE_DISTRIBUTION) AssetMode.DOWNLOAD else AssetMode.STREAM,
-            engine = RecitationEngine.ONLINE,
+            engine = RecitationEngineStore.load(application),
             inputMode = RecitationInputMode.VOICE,
         ),
     )
@@ -278,8 +282,52 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         loadAssets(mode)
     }
 
-    fun setEngine(@Suppress("UNUSED_PARAMETER") engine: RecitationEngine) {
-        state.value = state.value.copy(engine = RecitationEngine.ONLINE, notice = "سيستخدم التسميع Android SpeechRecognizer عبر الإنترنت.")
+    fun setEngine(engine: RecitationEngine) {
+        if (state.value.engine == engine) return
+        stopListening()
+        RecitationEngineStore.save(getApplication(), engine)
+        val msg = when (engine) {
+            RecitationEngine.QURAN_LAB -> if (TajweedFormerManager.hasKey) {
+                "سيستخدم التسميع نموذج Quran Lab (TajweedFormer V4) محليًا بدون إنترنت بعد التنزيل الأول."
+            } else {
+                "تم اختيار Quran Lab، لكن هذا البناء لا يحتوي مفتاح QURANLAB_KEY بعد."
+            }
+            RecitationEngine.ONLINE -> "سيستخدم التسميع Android SpeechRecognizer عبر الإنترنت."
+        }
+        state.value = state.value.copy(engine = engine, notice = msg)
+    }
+
+    fun prefetchTajweedModel() {
+        viewModelScope.launch {
+            val result = TajweedFormerManager.prefetch(getApplication())
+            result.onSuccess { model ->
+                state.value = state.value.copy(
+                    notice = "نموذج TajweedFormer V4 جاهز على الجهاز (${model.version}). يعمل الآن بدون إنترنت.",
+                )
+            }.onFailure { err ->
+                val msg = if (err is ai.quranlab.tajweedformer.TajweedError) {
+                    TajweedFormerManager.describeErrorArabic(err.code, err.errorCause?.needs, err.message, err.fix)
+                } else {
+                    "تعذر تنزيل النموذج الأوفلاين: ${err.message ?: "خطأ غير معروف"}"
+                }
+                state.value = state.value.copy(notice = msg)
+            }
+        }
+    }
+
+    fun removeTajweedModels() {
+        if (state.value.listening && state.value.engine == RecitationEngine.QURAN_LAB) stopListening(revealText = true)
+        viewModelScope.launch {
+            TajweedFormerManager.removeModels(getApplication())
+                .onSuccess { state.value = state.value.copy(notice = "تم حذف ملفات نموذج Quran Lab من الجهاز.") }
+                .onFailure { state.value = state.value.copy(notice = "تعذر حذف ملفات النموذج: ${it.message ?: "خطأ"}") }
+        }
+    }
+
+    fun diagnoseTajweed(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            onReady(TajweedFormerManager.diagnoseJson(getApplication()))
+        }
     }
 
     fun setRecitationInputMode(mode: RecitationInputMode) {
@@ -954,8 +1002,13 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** Starts the recognizer, or runs the session without one when there is no connection. Either way the tasmee is the same. */
+    /** Starts the active speech engine (Quran Lab offline model by default, or Android SpeechRecognizer). */
     private fun startRecognitionOrSilent() {
+        if (state.value.engine == RecitationEngine.QURAN_LAB) {
+            silentTasmee = false
+            startTajweedSession()
+            return
+        }
         if (MicStart.offlineNotice(hasInternet(getApplication<Application>())) == null) {
             silentTasmee = false
             startRecognitionSession()
@@ -963,6 +1016,244 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             silentTasmee = true
             noRecognizerNoticeShown = true
             state.value = state.value.copy(notice = MicStart.OFFLINE_NOTICE)
+        }
+    }
+
+    private fun startTajweedSession() {
+        if (!TajweedFormerManager.hasKey) {
+            state.value = MicStart.afterFailure(
+                state.value,
+                hiddenBeforeListening,
+                "هذا البناء لا يحتوي مفتاح QURANLAB_KEY لتشغيل نموذج TajweedFormer. بدّل المحرك من الإعدادات إلى Android SpeechRecognizer.",
+            )
+            return
+        }
+        val generation = ++recognitionGeneration
+        stopTajweedSession()
+        state.value = state.value.copy(
+            notice = if (TajweedFormerManager.currentModel() != null) {
+                "جارٍ الاستماع بنموذج TajweedFormer V4 محليًا بدون إنترنت…"
+            } else {
+                "جارٍ تجهيز نموذج TajweedFormer V4…"
+            },
+        )
+        viewModelScope.launch {
+            val modelResult = TajweedFormerManager.ensureModel(getApplication())
+            if (generation != recognitionGeneration) return@launch
+            val model = modelResult.getOrElse { err ->
+                val msg = if (err is ai.quranlab.tajweedformer.TajweedError) {
+                    TajweedFormerManager.describeErrorArabic(err.code, err.errorCause?.needs, err.message, err.fix)
+                } else {
+                    "تعذر تشغيل نموذج TajweedFormer V4: ${err.message ?: "خطأ غير معروف"}"
+                }
+                state.value = MicStart.afterFailure(state.value, hiddenBeforeListening, msg)
+                return@launch
+            }
+            val curState = state.value
+            if (!curState.listening && !curState.correctionPlaying) return@launch
+            val tracker = tajweedTracker ?: TajweedPhonemeTracker(
+                ayahs = curState.allAyahs,
+                refProvider = TajweedFormerManager.refProvider(),
+                settings = curState.correctionSettings,
+            ).also {
+                val safeAyah = curState.currentAyahIndex.coerceIn(0, (curState.allAyahs.size - 1).coerceAtLeast(0))
+                val safeWord = curState.currentWordInAyah.coerceAtLeast(0)
+                it.startFromPosition(safeAyah, safeWord)
+                tajweedTracker = it
+            }
+            tracker.beginNewTake()
+            val startAyah = curState.allAyahs.getOrNull(curState.currentAyahIndex)
+            if (tajweedStartAyah == null && startAyah != null) {
+                tajweedStartAyah = startAyah.surah to startAyah.ayah
+            }
+            if (!openingBasmalaConsumed && tajweedBasmalaTracker == null) {
+                val basmalaAyah = basmalaSourceAyah()
+                if (basmalaAyah != null && startAyah != null) {
+                    tajweedBasmalaTracker = TajweedPhonemeTracker(
+                        ayahs = listOf(basmalaAyah),
+                        refProvider = TajweedFormerManager.refProvider(),
+                        settings = curState.correctionSettings,
+                        errorSurahOverride = startAyah.surah,
+                        errorAyahOverride = 0,
+                    )
+                }
+            }
+            val session = TajweedFormerSession(
+                model = model,
+                onUpdate = { update ->
+                    if (generation == recognitionGeneration) {
+                        handleTajweedUpdate(update)
+                    }
+                },
+            )
+            tajweedSession = session
+            session.start()
+        }
+    }
+
+    private fun stopTajweedSession() {
+        val session = tajweedSession
+        tajweedSession = null
+        val start = tajweedStartAyah
+        val current = state.value.allAyahs.getOrNull(state.value.currentAyahIndex)
+        if (session != null && start != null && current != null && start.first == current.surah && current.ayah >= start.second) {
+            session.reportRecited(start.first, start.second, current.ayah)
+        }
+        session?.stop()
+    }
+
+    private fun handleTajweedUpdate(update: TajweedTakeUpdate) {
+        if (state.value.correctionPlaying && update !is TajweedTakeUpdate.Started) return
+        when (update) {
+            TajweedTakeUpdate.Started -> {
+                tajweedTracker?.beginNewTake()
+                tajweedBasmalaTracker?.beginNewTake()
+                state.value = state.value.copy(
+                    notice = "جارٍ التسميع محليًا بنموذج TajweedFormer V4 (بدون إنترنت).",
+                )
+            }
+            is TajweedTakeUpdate.Words -> {
+                val previousState = state.value
+                var wordsForAyah = update.words
+
+                // Optional standalone basmala handling at the start of eligible surahs (2..114 != 9).
+                if (!openingBasmalaConsumed && wordsForAyah.isNotEmpty()) {
+                    val currentAyah = previousState.allAyahs.getOrNull(previousState.currentAyahIndex)
+                    val firstSettled = wordsForAyah.firstOrNull { it.settled } ?: wordsForAyah.first()
+                    val refProv = TajweedFormerManager.refProvider()
+                    val basmalaRefs = refProv.wordsForAyah(1, 1)
+                    val ayahFirstRef = currentAyah?.let { refProv.wordsForAyah(it.surah, it.ayah).firstOrNull() }
+                    val matchesAyahStart = ayahFirstRef != null && TajweedPhonemeMatcher.matchWord(firstSettled.tokenIds, ayahFirstRef).matched
+                    val matchesBasmalaStart = basmalaRefs.firstOrNull()?.let { TajweedPhonemeMatcher.matchWord(firstSettled.tokenIds, it).matched } == true
+                    val bTracker = tajweedBasmalaTracker
+                    if (!openingBasmalaContinuation && matchesAyahStart && !matchesBasmalaStart) {
+                        openingBasmalaConsumed = true
+                        tajweedBasmalaTracker = null
+                    } else if ((openingBasmalaContinuation || matchesBasmalaStart) && bTracker != null && basmalaRefs.isNotEmpty()) {
+                        val bSlice = wordsForAyah.take(basmalaRefs.size)
+                        val bRes = bTracker.update(bSlice, isFinal = update.isFinal)
+                        if (bRes.correctedErrors.isNotEmpty() && correctedErrorStore.enabled) {
+                            correctedErrorStore.appendAll(bRes.correctedErrors)
+                        }
+                        val errors = if (bRes.correctedErrors.isNotEmpty()) correctedErrorStore.list() else previousState.correctedErrors
+                        val bDone = bRes.evaluation.words.isNotEmpty() && bRes.evaluation.words.all { it.status == WordStatus.MATCHED }
+                        state.value = previousState.copy(
+                            rawTranscript = update.rawText,
+                            openingBasmalaEvaluation = bRes.evaluation,
+                            openingBasmalaWordIndex = bRes.currentWordInAyah,
+                            currentSpokenWord = bRes.spokenWord,
+                            currentSpokenWordIndex = -1,
+                            openingBasmalaActive = !bDone,
+                            correctedErrors = errors,
+                            correctionMessage = bRes.correction?.let(::openingBasmalaCorrectionMessage) ?: previousState.correctionMessage,
+                            notice = "جارٍ التحقق من البسملة كلمة بكلمة محليًا (بدون إنترنت).",
+                        )
+                        if (bRes.correction != null && activeBasmalaCorrection == null) {
+                            activeBasmalaCorrection = bRes.correction
+                            correctionWasListening = previousState.listening
+                            pauseRecognitionForBasmalaCorrection(bRes.correction)
+                            playOpeningBasmalaCorrection(bRes.correction)
+                            return
+                        }
+                        if (!bDone) return
+                        openingBasmalaConsumed = true
+                        openingBasmalaContinuation = false
+                        tajweedBasmalaTracker = null
+                        wordsForAyah = if (wordsForAyah.size > basmalaRefs.size) wordsForAyah.drop(basmalaRefs.size) else return
+                    }
+                }
+
+                val tracker = tajweedTracker ?: TajweedPhonemeTracker(
+                    ayahs = previousState.allAyahs,
+                    refProvider = TajweedFormerManager.refProvider(),
+                    settings = previousState.correctionSettings,
+                ).also {
+                    it.startFromPosition(previousState.currentAyahIndex.coerceAtLeast(0), previousState.currentWordInAyah.coerceAtLeast(0))
+                    tajweedTracker = it
+                }
+                val result = tracker.update(wordsForAyah, update.isFinal)
+                val correction = result.correction
+                if (result.correctedErrors.isNotEmpty() && correctedErrorStore.enabled) {
+                    correctedErrorStore.appendAll(result.correctedErrors)
+                }
+                val correctedErrors = if (result.correctedErrors.isNotEmpty()) correctedErrorStore.list() else previousState.correctedErrors
+                val currentTarget = correction?.let { tracker.globalWordIndex(it.ayahIndex, it.localWordIndex) }
+                    ?: result.currentGlobalWordIndex.takeIf { it < previousState.totalWordCount }
+                val resolvedAyah = previousState.allAyahs.getOrNull(result.currentAyahIndex)
+                val resolvedPage = resolvedAyah?.let { previousState.metadata?.ayah(it.surah, it.ayah)?.page } ?: previousState.currentPage
+                val samePage = resolvedPage == previousState.currentPage && previousState.ayahs.isNotEmpty()
+                val resolvedVisibleAyahs = if (samePage) previousState.ayahs else (previousState.metadata?.let { page(previousState.allAyahs, it, resolvedPage) } ?: previousState.ayahs)
+                val crossedToNewSurah = crossedIntoRequiredBasmala(previousState.currentAyahIndex, result.currentAyahIndex)
+                if (crossedToNewSurah) {
+                    openingBasmalaConsumed = false
+                    tajweedBasmalaTracker = basmalaSourceAyah()?.let { bAyah ->
+                        resolvedAyah?.let { target ->
+                            TajweedPhonemeTracker(
+                                ayahs = listOf(bAyah),
+                                refProvider = TajweedFormerManager.refProvider(),
+                                settings = previousState.correctionSettings,
+                                errorSurahOverride = target.surah,
+                                errorAyahOverride = 0,
+                            )
+                        }
+                    }
+                }
+                state.value = previousState.copy(
+                    ayahs = resolvedVisibleAyahs,
+                    currentPage = resolvedPage,
+                    pageWordOffset = if (samePage) previousState.pageWordOffset else globalWordOffset(previousState.allAyahs, resolvedVisibleAyahs.firstOrNull()),
+                    rawTranscript = update.rawText,
+                    transcript = "",
+                    evaluation = result.evaluation,
+                    correctedErrors = correctedErrors,
+                    currentWordIndex = currentTarget ?: -1,
+                    currentSpokenWord = result.spokenWord,
+                    currentSpokenWordIndex = result.spokenGlobalWordIndex,
+                    currentAyahIndex = result.currentAyahIndex,
+                    currentWordInAyah = result.currentWordInAyah,
+                    currentAyahLocked = result.currentAyahLocked,
+                    recitationCursor = result.currentGlobalWordIndex.coerceIn(0, previousState.totalWordCount),
+                    openingBasmalaActive = crossedToNewSurah,
+                    correctionMessage = correction?.let(::correctionMessage) ?: previousState.correctionMessage,
+                    correctionAyahIndex = correction?.ayahIndex ?: previousState.correctionAyahIndex,
+                    correctionFirstWordInAyah = correction?.localWordIndex ?: previousState.correctionFirstWordInAyah,
+                    notice = "يتم التحقق محليًا بنموذج TajweedFormer V4 (بدون إنترنت).",
+                )
+                if (result.transcriptChanged) persistCheckpoint(result.currentAyahIndex, result.currentWordInAyah)
+                if (tasmeeEndIndex >= 0 && result.currentAyahIndex > tasmeeEndIndex && correction == null) {
+                    stopListening(revealText = true)
+                    state.value = state.value.withoutTasmeeMarks().copy(
+                        selectedAyahIndices = emptyList(),
+                        selectionBase = -1,
+                        notice = "اكتمل تسميع الآيات المحددة.",
+                    )
+                    return
+                }
+                if (correction != null && activeCorrection == null) {
+                    activeCorrection = correction
+                    correctionWasListening = previousState.listening
+                    pauseRecognitionForCorrection(correction)
+                    playCorrection(correction)
+                }
+            }
+            is TajweedTakeUpdate.Failed -> {
+                if (activeCorrection != null || activeBasmalaCorrection != null) return
+                tajweedSession = null
+                tajweedTracker = null
+                tajweedBasmalaTracker = null
+                state.value = MicStart.afterFailure(state.value, hiddenBeforeListening, update.message)
+            }
+            TajweedTakeUpdate.Stopped -> {
+                if (activeCorrection != null || activeBasmalaCorrection != null) return
+                tajweedSession = null
+                tajweedTracker = null
+                tajweedBasmalaTracker = null
+                state.value = state.value.copy(
+                    listening = false,
+                    openingBasmalaActive = false,
+                    notice = "انتهت الجلسة الأوفلاين. راجع المواضع غير المؤكدة قبل اعتماد النتيجة.",
+                )
+            }
         }
     }
 
@@ -1010,6 +1301,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         referenceAudioPlayer.stop()
         recognitionGeneration++
         onlineSession?.stop(); onlineSession = null
+        stopTajweedSession()
+        tajweedTracker = null
+        tajweedBasmalaTracker = null
+        tajweedStartAyah = null
         val tracker = RecitationProgressTracker(
             state.value.allAyahs,
             pronunciationReference = pronunciationReference,
@@ -1274,6 +1569,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         readerGeneration++
         referenceAudioPlayer.stop()
         onlineSession?.stop(); onlineSession = null
+        stopTajweedSession()
         state.value = state.value.copy(
             listening = false,
             correctionPlaying = true,
@@ -1342,6 +1638,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         correctionWasListening = false
         if (shouldResume && request != null) {
             openingBasmalaTracker?.resumeFrom(request.localWordIndex)
+            tajweedBasmalaTracker?.resumeFrom(0, request.localWordIndex)
             openingBasmalaCommittedRaw = ""
             openingBasmalaContinuation = true
             state.value = state.value.copy(
@@ -1357,7 +1654,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 readerCurrentKey = null,
                 notice = message,
             )
-            if (!writingModeActive) startRecognitionSession()
+            if (!writingModeActive) startRecognitionOrSilent()
         } else {
             state.value = state.value.copy(
                 listening = false,
@@ -1377,6 +1674,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         openingBasmalaNeedsCorrection = false
         recognitionGeneration++
         onlineSession?.stop(); onlineSession = null
+        stopTajweedSession()
+        tajweedTracker = null
+        tajweedBasmalaTracker = null
+        tajweedStartAyah = null
         state.value = state.value.copy(
             listening = true,
             openingBasmalaActive = false,
@@ -1501,6 +1802,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             },
         )
         onlineSession?.stop(); onlineSession = null
+        stopTajweedSession()
     }
 
     fun playCorrectionForCurrentWord() {
@@ -1606,7 +1908,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val shouldResume = correctionWasListening
         correctionWasListening = false
         if (shouldResume && request != null) {
-            progressTracker?.resumeFrom(request.ayahIndex, resumeAnchorFor(request))
+            val anchor = resumeAnchorFor(request)
+            progressTracker?.resumeFrom(request.ayahIndex, anchor)
+            tajweedTracker?.resumeFrom(request.ayahIndex, anchor)
             state.value = state.value.copy(
                 listening = true,
                 correctionPlaying = false,
@@ -1616,14 +1920,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 currentWordIndex = trackerGlobalIndex(request),
                 notice = "انتهى التصحيح؛ ابدأ من أول الآية أو من أي كلمة داخلها.",
             )
-            if (!writingModeActive) startRecognitionSession()
+            if (!writingModeActive) startRecognitionOrSilent()
         } else {
             state.value = state.value.copy(listening = false, correctionPlaying = false, correctionPhase = CorrectionPhase.LISTENING)
         }
     }
 
     private fun trackerGlobalIndex(request: CorrectionRequest): Int =
-        progressTracker?.globalWordIndex(request.ayahIndex, resumeAnchorFor(request)) ?: -1
+        tajweedTracker?.globalWordIndex(request.ayahIndex, resumeAnchorFor(request))
+            ?: progressTracker?.globalWordIndex(request.ayahIndex, resumeAnchorFor(request))
+            ?: -1
 
     private fun resumeAnchorFor(request: CorrectionRequest): Int = when (state.value.correctionSettings.resumePosition) {
         ResumePosition.AYAH_START -> 0
@@ -1679,7 +1985,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         readerGeneration++
         referenceAudioPlayer.stop()
         onlineSession?.stop(); onlineSession = null
+        stopTajweedSession()
         progressTracker = null
+        tajweedTracker = null
+        tajweedBasmalaTracker = null
+        tajweedStartAyah = null
         openingBasmalaTracker = null
         activeCorrection = null
         activeBasmalaCorrection = null
@@ -1885,12 +2195,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val updated = transform(state.value.correctionSettings).normalized()
         correctionSettingsStore.save(updated)
         progressTracker?.updateSettings(updated)
+        tajweedTracker?.updateSettings(updated)
+        tajweedBasmalaTracker?.updateSettings(updated)
         state.value = state.value.copy(correctionSettings = updated, notice = "تم حفظ إعدادات التصحيح على هذا الجهاز.")
     }
 
     fun resetCorrectionSettings() {
         val defaults = correctionSettingsStore.reset()
         progressTracker?.updateSettings(defaults)
+        tajweedTracker?.updateSettings(defaults)
+        tajweedBasmalaTracker?.updateSettings(defaults)
         state.value = state.value.copy(correctionSettings = defaults, notice = "أعيدت إعدادات التصحيح إلى الوضع الافتراضي الحالي.")
     }
 
@@ -1984,7 +2298,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         state.value = state.value.copy(correctedErrors = emptyList(), notice = "حُذف سجل الأخطاء المصححة المحلي.")
     }
 
-    override fun onCleared() { recognitionGeneration++; onlineSession?.stop(); progressTracker = null; referenceAudioPlayer.stop(); super.onCleared() }
+    override fun onCleared() {
+        recognitionGeneration++
+        onlineSession?.stop()
+        stopTajweedSession()
+        progressTracker = null
+        tajweedTracker = null
+        tajweedBasmalaTracker = null
+        referenceAudioPlayer.stop()
+        super.onCleared()
+    }
 
     private fun page(ayahs: List<QuranAyah>, metadata: QuranMetadata, pageNumber: Int): List<QuranAyah> =
         QuranPageLayout.ayahsOnPage(ayahs, metadata, pageNumber)
