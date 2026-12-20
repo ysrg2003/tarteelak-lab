@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.quranoffline.ReportPdf
 import com.example.quranoffline.LaunchTiming
 import com.example.quranoffline.BuildConfig
+import com.example.quranoffline.data.feedback.TajweedFeedbackMapper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1093,7 +1094,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 state.value = state.value.copy(
                     rawTranscript = update.text,
                     transcript = "",
-                    currentSpokenWord = update.text.trim().split(Regex("\\s+")).lastOrNull(String::isNotBlank),
+                    // TajweedFormer emits phonetic symbols (for example "ii"), not Arabic words.
+                    // Keep those tokens in rawTranscript for diagnostics, but show a clear status.
+                    currentSpokenWord = "جارٍ الاستماع…",
                     currentSpokenWordIndex = -1,
                     openingBasmalaActive = false,
                     notice = "جارٍ الاستماع محليًا بنموذج TajweedFormer V4 (بدون إنترنت).",
@@ -1106,8 +1109,12 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 state.value = state.value.copy(
                     listening = false,
                     rawTranscript = update.text,
+                    hidden = false,
+                    tasmeeRange = null,
+                    currentSpokenWord = null,
                     notice = "انتهى المقطع؛ جارٍ التقييم بالمحرك المعايَر…",
                 )
+                tasmeeHidText = false
                 if (model == null || startAyah == null) {
                     state.value = state.value.copy(
                         notice = "تم سماع التلاوة. (التقييم غير متاح بدون معايرة النموذج.)",
@@ -1136,8 +1143,13 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     state.value = state.value.copy(
                         listening = false,
+                        hidden = false,
+                        currentSpokenWord = null,
                         correctionMessage = if (strictFlags.isNotEmpty()) msg else null,
                         notice = msg,
+                        evaluation = result?.let {
+                            TajweedFeedbackMapper.toRecitationEvaluation(state.value.allAyahs, surah, ayah, it)
+                        },
                     )
                 }
             }
@@ -1145,12 +1157,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 if (activeCorrection != null || activeBasmalaCorrection != null) return
                 tajweedSession = null
                 state.value = MicStart.afterFailure(state.value, hiddenBeforeListening, update.message)
+                tasmeeHidText = false
             }
             TajweedTakeUpdate.Stopped -> {
                 if (activeCorrection != null || activeBasmalaCorrection != null) return
                 tajweedSession = null
                 state.value = state.value.copy(
                     listening = false,
+                    hidden = hiddenAfterStop(state.value.hidden, revealText = true, wasListening = true, hiddenBeforeListening = hiddenBeforeListening),
+                    tasmeeHidText = false,
+                    currentSpokenWord = null,
                     openingBasmalaActive = false,
                     notice = "انتهت الجلسة الأوفلاين.",
                 )

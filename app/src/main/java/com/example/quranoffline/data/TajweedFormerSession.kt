@@ -48,7 +48,7 @@ sealed interface TajweedTakeUpdate {
 class TajweedFormerSession(
     private val model: TajweedModel,
     private val onUpdate: (TajweedTakeUpdate) -> Unit,
-    private val endOnSilenceMs: Int = 2_000,
+    private val endOnSilenceMs: Int = 4_500,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var takeJob: Job? = null

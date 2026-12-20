@@ -86,6 +86,13 @@
 
 ## 5. CONFIRMED Runtime Bugs Reported by Owner (2026-12-20 Device Test)
 
+**Fix status (2026-12-20 follow-up):** The current working tree now restores the mushaf after
+finished/stopped/failed takes, shows an Arabic listening status instead of raw phoneme tokens,
+and maps completed calibrated feedback into the normal reader evaluation. The mapper only paints
+word feedback green/red when the SDK reference word count aligns exactly with the canonical ayah;
+otherwise those words remain uncertain. These edits are not yet committed or device-verified.
+The previously existing 4.5-second silence timeout change is also still in the working tree.
+
 When the owner installed and tested `tarteelak-tajweedformer-debug.apk` on a real phone:
 
 > **Owner's report (Arabic)**: «لا يلتقط الكلام او يظهر النطق ككلمات لكن ك احرف انجليجزية مثل ii وحتى لم يعتبرهم خطأ او يحدد بل بعد فترة الغى التحديد وجعل الصفحة فارغة حتى من ارقام الايات !!»
@@ -128,12 +135,9 @@ When the owner installed and tested `tarteelak-tajweedformer-debug.apk` on a rea
 
 ---
 
-## 6. Next Recommended Fix Sequence
+## 6. Remaining Verification and Follow-up
 
-1. Fix **Bug A** immediately in `QuranViewModel.kt` (`handleTajweedUpdate` for `Finished`, `Stopped`, `Failed`): always restore `hidden` using `hiddenAfterStop(...)` and clear `tasmeeHidText = false` whenever `listening` transitions to `false`.
-2. Fix **Bug C** in `QuranViewModel.kt` + `TajweedFormerManager.kt`: build a helper `feedbackResultToEvaluation(allAyahs, surah, ayah, result)` that converts `FeedbackResult` (strict preset, strictly from `model.calibration`) into `RecitationEvaluation` so green/red highlights appear directly on the mushaf page after `session.finish()`.
-3. Fix **Bug B** in `QuranViewModel.kt` / `ImmersiveReader.kt`: stop showing raw Latin phoneme symbols (`ii`, `aa`, `|`) in the bold banner above the page; show clean Arabic status or Arabic-transliterated letters instead (display only, never used for judgement).
-4. Adjust `endOnSilenceMs` in `TajweedFormerSession.kt` (e.g. `4_000` ms) so pauses don't abort takes early.
-5. Add unit tests for `feedbackResultToEvaluation(...)` and for `hiddenAfterStop` on `Finished`/`Stopped`.
-6. Commit & push to `offline-tajweedformer` on `ysrg2003/tarteelak-lab`; GitHub Actions `build-debug-apk.yml` automatically runs all tests and builds the new APK.
-7. Optional: ask the owner to run `adb logcat -d -s QuranLab` once so we can verify `diagnose()` and `model.calibration` presence on device.
+1. Validate the new feedback mapping with focused unit tests, especially exact alignment and uncertain fallback.
+2. Run the GitHub Actions `build-debug-apk.yml` workflow on `offline-tajweedformer`; its test task runs the engine vectors and app unit tests before producing the debug APK.
+3. Verify on a physical device that a take reveals the mushaf, highlights only calibrated flags, and handles stop/failure; check `adb logcat -d -s QuranLab` for diagnostics and calibration presence.
+4. Keep multi-ayah selections out of a single evaluation unless the SDK engine's one-ayah-per-take contract is explicitly handled; the current integration evaluates the ayah captured at take start.
