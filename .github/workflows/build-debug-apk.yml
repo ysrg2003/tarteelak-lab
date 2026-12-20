@@ -1,0 +1,50 @@
+name: build-debug-apk
+on:
+  workflow_dispatch:
+  push:
+    branches: [offline-tajweedformer]
+    paths-ignore: ['*.md', '**/*.md']
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+      - name: Unit tests (including TajweedFeedbackEngineTest)
+        env:
+          QURANLAB_KEY: ${{ secrets.QURANLAB_KEY }}
+        run: gradle -q --no-daemon -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" :app:testOnlineDebugUnitTest
+      - name: Build debug APK
+        env:
+          QURANLAB_KEY: ${{ secrets.QURANLAB_KEY }}
+          RECLONE_APP_LABEL_HEX: d8aad8b1d8aad98ad984d9833a20d8a7d982d8b1d8a320d988d8a7d8b1d8aad98220d988d8b1d8aad984
+        run: gradle -q --no-daemon -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" :app:assembleOnlineDebug
+      - name: Record APK info
+        run: |
+          APK=app/build/outputs/apk/online/debug/app-online-debug.apk
+          ls -lh "$APK"
+          sha256sum "$APK" | tee sha256.txt
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | grep -E "^package:|^application-label"
+          cp "$APK" tarteelak-tajweedformer-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarteelak-tajweedformer-debug
+          path: |
+            tarteelak-tajweedformer-debug.apk
+            sha256.txt
+      - name: Test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-test-reports
+          path: app/build/reports/tests
