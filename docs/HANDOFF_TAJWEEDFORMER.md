@@ -90,8 +90,15 @@
 finished/stopped/failed takes, shows an Arabic listening status instead of raw phoneme tokens,
 and maps completed calibrated feedback into the normal reader evaluation. The mapper only paints
 word feedback green/red when the SDK reference word count aligns exactly with the canonical ayah;
-otherwise those words remain uncertain. These edits are not yet committed or device-verified.
-The previously existing 4.5-second silence timeout change is also still in the working tree.
+otherwise those words remain uncertain. The changes are committed; physical-device behavior remains
+unverified. The silence timeout is 4.5 seconds.
+
+**CI verification:** Commit `927ca0a` passed GitHub Actions run
+[`50622728305`](https://github.com/ysrg2003/tarteelak-lab/actions/runs/50622728305): unit tests,
+including `TajweedFeedbackEngineTest`, and `:app:assembleOnlineDebug` completed successfully.
+The uploaded `tarteelak-tajweedformer-debug.apk` is 31 MB; SHA-256:
+`26e27c65fac05115b923c3ee1b2c7b1532fd23a7864a80a13618605c593100ca`.
+This confirms build and test success, not the physical-device behavior described below.
 
 When the owner installed and tested `tarteelak-tajweedformer-debug.apk` on a real phone:
 
@@ -137,7 +144,6 @@ When the owner installed and tested `tarteelak-tajweedformer-debug.apk` on a rea
 
 ## 6. Remaining Verification and Follow-up
 
-1. Validate the new feedback mapping with focused unit tests, especially exact alignment and uncertain fallback.
-2. Run the GitHub Actions `build-debug-apk.yml` workflow on `offline-tajweedformer`; its test task runs the engine vectors and app unit tests before producing the debug APK.
-3. Verify on a physical device that a take reveals the mushaf, highlights only calibrated flags, and handles stop/failure; check `adb logcat -d -s QuranLab` for diagnostics and calibration presence.
-4. Keep multi-ayah selections out of a single evaluation unless the SDK engine's one-ayah-per-take contract is explicitly handled; the current integration evaluates the ayah captured at take start.
+1. Add focused mapper unit tests, especially exact alignment and uncertain fallback; the passing suite currently covers the official engine vectors.
+2. Verify on a physical device that a take reveals the mushaf, highlights only calibrated flags, and handles stop/failure; check `adb logcat -d -s QuranLab` for diagnostics and calibration presence.
+3. Keep multi-ayah selections out of a single evaluation unless the SDK engine's one-ayah-per-take contract is explicitly handled; the current integration evaluates the ayah captured at take start.
