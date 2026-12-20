@@ -1096,10 +1096,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                     transcript = "",
                     // TajweedFormer emits phonetic symbols (for example "ii"), not Arabic words.
                     // Keep those tokens in rawTranscript for diagnostics, but show a clear status.
-                    currentSpokenWord = "جارٍ الاستماع…",
+                    currentSpokenWord = if (update.speech) {
+                        "تم التقاط الصوت؛ واصل القراءة…"
+                    } else {
+                        "لم يُلتقط صوت بعد…"
+                    },
                     currentSpokenWordIndex = -1,
                     openingBasmalaActive = false,
-                    notice = "جارٍ الاستماع محليًا بنموذج TajweedFormer V4 (بدون إنترنت).",
+                    notice = if (update.speech) {
+                        "التقط النموذج صوتًا؛ ستظهر نتيجة التقييم بعد انتهاء التلاوة."
+                    } else {
+                        "لم يُلتقط صوت بعد؛ تحقق من إذن الميكروفون ومستوى الصوت."
+                    },
                 )
             }
             is TajweedTakeUpdate.Finished -> {

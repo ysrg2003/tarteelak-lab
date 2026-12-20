@@ -49,11 +49,14 @@ class TajweedFormerSession(
     private val model: TajweedModel,
     private val onUpdate: (TajweedTakeUpdate) -> Unit,
     private val endOnSilenceMs: Int = 4_500,
+    private val noSpeechTimeoutMs: Long = 12_000,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var takeJob: Job? = null
+    private var noSpeechJob: Job? = null
     @Volatile private var activeSession: TajweedSession? = null
     @Volatile private var active = false
+    @Volatile private var speechDetected = false
     @Volatile private var lastText = ""
 
     fun start() {
@@ -66,6 +69,8 @@ class TajweedFormerSession(
     fun finish(surah: Int = 0, ayahFrom: Int = 0, ayahTo: Int = 0) {
         if (!active) return
         active = false
+        noSpeechJob?.cancel()
+        noSpeechJob = null
         val session = activeSession
         activeSession = null
         if (session == null) {
@@ -99,6 +104,8 @@ class TajweedFormerSession(
         activeSession = null
         takeJob?.cancel()
         takeJob = null
+        noSpeechJob?.cancel()
+        noSpeechJob = null
         if (session != null) {
             runCatching { session.cancel() }
         }
@@ -124,7 +131,25 @@ class TajweedFormerSession(
                 )
                 val session = model.listen(options)
                 activeSession = session
+                speechDetected = false
                 onUpdate(TajweedTakeUpdate.Started)
+                noSpeechJob?.cancel()
+                noSpeechJob = launch {
+                    delay(noSpeechTimeoutMs)
+                    if (active && !speechDetected) {
+                        active = false
+                        activeSession = null
+                        runCatching { session.cancel() }
+                        onUpdate(
+                            TajweedTakeUpdate.Failed(
+                                code = "no_speech",
+                                message = "لم يُلتقط صوت واضح. تحقق من إذن الميكروفون ومستوى الصوت، ثم أعد المحاولة.",
+                                needsConnection = false,
+                                needs = null,
+                            ),
+                        )
+                    }
+                }
 
                 val eventsJob = launch {
                     session.events.collect { event ->
@@ -134,6 +159,7 @@ class TajweedFormerSession(
                                     val err = event.error
                                     if (err != null && active) {
                                         active = false
+                                        noSpeechJob?.cancel()
                                         onUpdate(
                                             TajweedTakeUpdate.Failed(
                                                 code = err.code,
@@ -151,6 +177,7 @@ class TajweedFormerSession(
                                 }
                                 TajweedEvent.Ended.Reason.BACKGROUND -> {
                                     active = false
+                                    noSpeechJob?.cancel()
                                     onUpdate(TajweedTakeUpdate.Stopped)
                                 }
                                 else -> Unit
@@ -164,6 +191,11 @@ class TajweedFormerSession(
                     val decoded = chunk.decoded
                     val raw = decoded.text
                     lastText = raw
+                    if (chunk.speech && !speechDetected) {
+                        speechDetected = true
+                        noSpeechJob?.cancel()
+                        noSpeechJob = null
+                    }
                     onUpdate(
                         TajweedTakeUpdate.LiveText(
                             text = raw,
@@ -176,6 +208,8 @@ class TajweedFormerSession(
                 }
 
                 eventsJob.cancel()
+                noSpeechJob?.cancel()
+                noSpeechJob = null
                 if (active) {
                     active = false
                     val heads = session.finish()
@@ -185,6 +219,8 @@ class TajweedFormerSession(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: TajweedError) {
+                noSpeechJob?.cancel()
+                noSpeechJob = null
                 activeSession = null
                 if (e.code == "cancelled") return@launch
                 active = false
@@ -202,6 +238,8 @@ class TajweedFormerSession(
                     ),
                 )
             } catch (t: Throwable) {
+                noSpeechJob?.cancel()
+                noSpeechJob = null
                 activeSession = null
                 active = false
                 onUpdate(

@@ -91,7 +91,10 @@ finished/stopped/failed takes, shows an Arabic listening status instead of raw p
 and maps completed calibrated feedback into the normal reader evaluation. The mapper only paints
 word feedback green/red when the SDK reference word count aligns exactly with the canonical ayah;
 otherwise those words remain uncertain. The changes are committed; physical-device behavior remains
-unverified. The silence timeout is 4.5 seconds.
+unverified. The silence timeout is 4.5 seconds. The owner later reported the UI says it is listening,
+but captures nothing and does not respond. A follow-up now labels chunks according to the SDK's
+`speech` signal and returns a visible Arabic error after 12 seconds without detected speech; this
+follow-up still needs an Actions build and a device check.
 
 **CI verification:** Commit `927ca0a` passed GitHub Actions run
 [`50622728305`](https://github.com/ysrg2003/tarteelak-lab/actions/runs/50622728305): unit tests,
