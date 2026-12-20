@@ -96,6 +96,11 @@ but captures nothing and does not respond. A follow-up now labels chunks accordi
 `speech` signal and returns a visible Arabic error after 12 seconds without detected speech; this
 follow-up still needs an Actions build and a device check.
 
+**No-speech follow-up CI:** Commit `ae6547f` passed Actions run
+[`50626958596`](https://github.com/ysrg2003/tarteelak-lab/actions/runs/50626958596), including the
+unit-test task and debug APK build. The resulting APK SHA-256 is
+`8e2aab566a045bfeea2106043fcf9e5ef478e35208ea7f1e9be1d9d88bdf205b`.
+
 **CI verification:** Commit `927ca0a` passed GitHub Actions run
 [`50622728305`](https://github.com/ysrg2003/tarteelak-lab/actions/runs/50622728305): unit tests,
 including `TajweedFeedbackEngineTest`, and `:app:assembleOnlineDebug` completed successfully.
